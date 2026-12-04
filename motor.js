@@ -919,10 +919,6 @@
     let tipo = '', adm = '', atual = null, notasPendentes = [];
     const fechar = () => {
       if (!atual) return;
-      // Mensagem sem administradora ou tipo: usa o padrão escolhido na tela
-      if (!atual.adm && admPadrao) atual.adm = admPadrao;
-      if (!atual.tipo && tipoPadrao) atual.tipo = tipoPadrao;
-      notasGerais.forEach((n) => { if (!atual.obs.includes(n)) atual.obs.push(n); });
       if (cartaValida(atual) && atual.tipo && atual.adm) cartas.push(atual);
       else ignoradas.push('Carta de ' + formatBRL(atual.credito) + (atual.adm ? ' (' + atual.adm + ')' : '') + ' — dados incompletos');
       atual = null;
