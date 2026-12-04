@@ -207,7 +207,7 @@
     if (ehAdmin()) { renderNovo(); }
   }
 
-  const VERSAO = '03/12 · 18h00';
+  const VERSAO = '04/12 · 12h00';
   function aplicarPerfil() {
     if ($('versaoApp')) $('versaoApp').textContent = 'versão ' + VERSAO;
     $('badgeNome').textContent = EU.nome || EU.username;
@@ -356,9 +356,14 @@
     const tipo = forn === 'fraga' ? 'imovel' : $('baseTipo').value;
     const txt = $('baseTexto').value;
     if (!txt.trim()) { $('basePrevia').innerHTML = '<div class="message warn">Cole a lista antes.</div>'; return; }
-    const r = M.lerLista(forn, txt, tipo, { admPadrao: $('baseAdmPadrao').value });
-    PREVIA = { forn, tipo, cartas: r.cartas, ignoradas: r.ignoradas };
-    renderPrevia();
+    try {
+      const r = M.lerLista(forn, txt, tipo, { admPadrao: $('baseAdmPadrao').value });
+      PREVIA = { forn, tipo, cartas: r.cartas, ignoradas: r.ignoradas };
+      renderPrevia();
+    } catch (e) {
+      console.error(e);
+      $('basePrevia').innerHTML = `<div class="message warn"><strong>Não consegui ler a lista.</strong> Erro: ${esc(e && e.message || String(e))}. Versão ${esc(VERSAO)}. Mande um print desta mensagem.</div>`;
+    }
   });
   function renderPrevia() {
     const p = PREVIA; const box = $('basePrevia');
