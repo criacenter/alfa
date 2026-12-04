@@ -95,7 +95,7 @@
   function assinatura(c) {
     return [c.fornecedor, c.tipo, c.adm, r2(c.credito), r2(c.entrada),
       (c.entradaParcelas || []).map((e) => e.n + 'x' + r2(e.v)).join('+'),
-      (c.etapas || []).map((e) => e.n + 'x' + r2(e.v)).join('+')].join('|');
+      (c.etapas || []).map((e) => e.n + 'x' + r2(e.v)).join('+')].join('|') + (c.ref ? '|' + c.ref : '');
   }
 
   // Calendário mês a mês de várias sequências de etapas: devolve array com o total de cada mês.
@@ -302,7 +302,7 @@
     'Consórcio Randon': { leves: C('S', 'Consórcio de veículos (Rands)'), pesados: C('S'), implementos: C('S', 'Foco da casa; R$ 100–500 mil; implementos Randon novos ou usados'), maquinas: C('?', 'Só máquinas agrícolas no portfólio'), imoveis: C('S', 'Via Racon (mesmo grupo)') },
     'Consórcio Servopa': { leves: C('S', 'Novos e seminovos'), pesados: C('S'), motos: C('S'), maquinas: C('?', 'Só máquinas agrícolas citadas'), imoveis: C('S') },
     'Disal Consórcio': { leves: C('S'), pesados: C('N'), motos: C('N'), maquinas: C('N'), implementos: C('N'), solar: C('N'), imoveis: C('S', 'Guia próprio de imóveis') },
-    'HS Consórcios': { leves: C('S', 'Usado até 10 anos (15 com avalista)'), pesados: C('S', 'Caminhão até 15 anos'), motos: C('S', 'Moto até 10 anos'), maquinas: C('?', 'Só trator até 5 anos (cartas INPC/IPCA); escavadeira não informada'), solar: C('S', 'O próprio equipamento fica de garantia'), imoveis: C('S') },
+    'HS Consórcios': { leves: C('S', 'Usado até 10 anos (15 com avalista)'), pesados: C('S', 'Caminhão até 15 anos'), motos: C('S', 'Moto até 10 anos'), maquinas: C('S', 'Paga linha amarela (confirmado com a operação, dez/2026)'), solar: C('S', 'O próprio equipamento fica de garantia'), imoveis: C('S') },
     'Itaú Consórcio': { leves: C('S', 'Usado até 15 anos (PF) / 8 (PJ); gestão 100% digital'), pesados: C('S', 'Caminhão até 8 anos; ônibus e vans até 5'), motos: C('R', '150cc+ até 1 ano; 250cc+ até 3 anos'), maquinas: C('N', 'Escavadeira não aceita; só trator até 2 anos'), implementos: C('S', 'Baú, basculante, frigorífico; usado até 6 anos'), solar: C('N', 'Não consta nos bens aceitos'), imoveis: C('S', 'Compra, terreno, construção, reforma e quitação de financiamento') },
     'Mycon': { leves: C('S', 'Usado até 10 anos; paga pelo valor do crédito; fora da regra se o bem vale 2× o saldo'), pesados: C('S', 'Caminhão e ônibus até 10 anos'), motos: C('S', 'Moto até 3 anos'), implementos: C('S', 'Implemento rodoviário até 10 anos'), imoveis: C('S') },
     'Porto Bank': { leves: C('S', 'Usado até 8 anos'), pesados: C('N', 'Grupos comuns não aceitam pesados (só grupos VP)'), maquinas: C('N'), implementos: C('N'), solar: C('S', 'Placa solar entre os bens aceitos'), imoveis: C('S') },
@@ -343,9 +343,9 @@
       Object.keys(CAMPOS_EXIG).forEach((k) => { r[k] = sv[k] ? sv[k] : (ex[CAMPOS_EXIG[k]] || ''); });
       r._leilao = (sv._leilao && sv._leilao.st && (sv._leilao.st !== '?' || sv._leilao.nota)) ? sv._leilao : (LEILAO_PADRAO[adm] || { st: '?', nota: '' });
       Object.keys(SEGMENTOS).forEach((seg) => {
-        // Célula salva como "a confirmar" sem nota não apaga uma confirmação que veio depois no padrão
+        // Célula salva como "a confirmar" não apaga uma confirmação que veio depois no padrão
         const salvo = sv[seg], padrao = p[seg];
-        const x = (salvo && !(salvo.st === '?' && !salvo.nota && padrao && padrao.st !== '?')) ? salvo : (padrao || C('?'));
+        const x = (salvo && !(salvo.st === '?' && padrao && padrao.st !== '?')) ? salvo : (padrao || C('?'));
         r[seg] = { st: ST_ADM[x.st] ? x.st : '?', nota: x.nota || '' };
       });
       out[adm] = r;
@@ -919,6 +919,10 @@
     let tipo = '', adm = '', atual = null, notasPendentes = [];
     const fechar = () => {
       if (!atual) return;
+      // Mensagem sem administradora ou tipo: usa o padrão escolhido na tela
+      if (!atual.adm && admPadrao) atual.adm = admPadrao;
+      if (!atual.tipo && tipoPadrao) atual.tipo = tipoPadrao;
+      notasGerais.forEach((n) => { if (!atual.obs.includes(n)) atual.obs.push(n); });
       if (cartaValida(atual) && atual.tipo && atual.adm) cartas.push(atual);
       else ignoradas.push('Carta de ' + formatBRL(atual.credito) + (atual.adm ? ' (' + atual.adm + ')' : '') + ' — dados incompletos');
       atual = null;
@@ -980,19 +984,23 @@
     if (fornecedor === 'uni') return lerUni(texto, tipo);
     if (fornecedor === 'fraga') return lerFraga(texto, tipo, opcoes && opcoes.admPadrao);
     if (fornecedor === 'rafael') return lerRafael(texto);
-    if (fornecedor === 'lr') return lerLR(texto);
+    if (fornecedor === 'lr') return lerLR(texto, tipo, opcoes && opcoes.admPadrao);
     return { cartas: [], ignoradas: ['Fornecedor desconhecido'] };
   }
 
   // LR Contemplados (WhatsApp): linha da administradora ("🔴 MYCON"), linha do tipo ("🚘 AUTOMÓVEIS"),
   // depois cada carta: "1️⃣ CRÉDITO: R$ ..." / "💰 ENTRADA: R$ ..." / "📄 PARCELAS: 27x R$ ... + 24x R$ ..."
   // Também lê o modelo com tipo e administradora na mesma linha ("🚘 AUTOMÓVEIS – MYCON") e "📄 Saldo: 58x de R$ ... + 7x de R$ ...".
-  function lerLR(texto) {
-    const cartas = [], ignoradas = [];
+  function lerLR(texto, tipoPadrao, admPadrao) {
+    const cartas = [], ignoradas = [], notasGerais = [];
     let tipo = '', adm = '', atual = null, anterior = '';
     const conhecida = (txt) => { const a = canonAdm(txt); return ADMS.some((x) => x.nome === a) ? a : ''; };
     const fechar = () => {
       if (!atual) return;
+      // Mensagem sem administradora ou tipo: usa o padrão escolhido na tela
+      if (!atual.adm && admPadrao) atual.adm = admPadrao;
+      if (!atual.tipo && tipoPadrao) atual.tipo = tipoPadrao;
+      notasGerais.forEach((n) => { if (!atual.obs.includes(n)) atual.obs.push(n); });
       if (cartaValida(atual) && atual.tipo && atual.adm) cartas.push(atual);
       else ignoradas.push('Carta de ' + formatBRL(atual.credito) + (atual.adm ? ' (' + atual.adm + ')' : '') + (atual.tipo ? '' : ' — sem tipo (automóvel/imóvel)') + ' — confira os dados');
       atual = null;
@@ -1013,7 +1021,17 @@
         const t = tipoDoCabecalho(limpa) || (/[🏠🏡🏢🏘]/u.test(linha) ? 'imovel' : /[🚘🚗🚖🚙🏍🛵🚚🚛🚜]/u.test(linha) ? 'veiculo' : '');
         if (ac || t) { fechar(); if (ac) adm = ac; if (t) tipo = t; anterior = ''; return; }
       }
-      let m = limpa.match(/cr[ée]dito\s*:?\s*(R\$\s*[\d.,]+)/i);
+      // Avisos gerais da mensagem ("VENDA SOMENTE NA BANCAGEM", "PARCELAS PARA DEZEMBRO/2026"): vão para a observação de todas as cartas
+      if (!/R\$/.test(limpa) && /bancagem|parcelas? para|vencimento/i.test(limpa)) {
+        const n = limpa.replace(/^(aten[çc][ãa]o|todas as cotas com)\s*[–\-:]?\s*/i, '').replace(/\.$/, '').trim();
+        const nn = n.charAt(0).toUpperCase() + n.slice(1).toLowerCase();
+        if (!notasGerais.some((x) => x.toLowerCase() === nn.toLowerCase())) notasGerais.push(nn);
+        return;
+      }
+      // Referência da cota ("Ref.: 14/304" = grupo/cota)
+      let m = limpa.match(/^ref\.?\s*:?\s*(\d+\s*\/\s*\d+)/i);
+      if (m) { if (atual) { atual.ref = m[1].replace(/\s/g, ''); atual.obs.push('Grupo/cota ' + atual.ref); } return; }
+      m = limpa.match(/cr[ée]dito\s*:?\s*(R\$\s*[\d.,]+)/i);
       if (m) { fechar(); atual = novaCarta('lr', tipo, { adm, credito: parseBR(m[1]) }); anterior = ''; return; }
       m = limpa.match(/entrada\s*:?\s*(R\$\s*[\d.,]+)(.*)$/i);
       if (m && atual) {

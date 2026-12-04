@@ -7,7 +7,7 @@
 <link rel="icon" type="image/png" href="assets/favicon_jairo.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700;800&family=Cinzel:wght@600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=34">
+<link rel="stylesheet" href="style.css?v=36">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 </head>
 <body>
@@ -78,6 +78,7 @@
 
     <div class="tabs">
       <button class="tab-btn active" data-tab="busca">Buscar cartas</button>
+      <button class="tab-btn" data-tab="fornprop">Pedido ao fornecedor</button>
       <button class="tab-btn" data-tab="adms">Administradoras</button>
       <button class="tab-btn so-base" data-tab="base">Base de cartas</button>
       <button class="tab-btn so-admin" data-tab="divulgacao">Divulgação</button>
@@ -235,6 +236,30 @@
       <div id="divResultados"></div>
     </div>
 
+    <!-- ===================== PEDIDO AO FORNECEDOR ===================== -->
+    <div class="panel-view" id="view-fornprop">
+      <div class="stock-card">
+        <div class="section-title" style="font-size:17px; margin:0 0 6px;">Pedido ao fornecedor</div>
+        <div class="section-sub">Informe o que o cliente quer pagar. A ferramenta tira a sua precificação da entrada e monta um card para o fornecedor, só com o que ele precisa saber: crédito, entrada no valor dele e parcela. Nada do cliente nem da sua margem aparece.</div>
+        <div class="grid">
+          <div class="field"><label for="fpSeg">Segmento</label><select id="fpSeg"></select></div>
+          <div class="field"><label for="fpAdm">Administradora</label><select id="fpAdm"></select></div>
+        </div>
+        <div class="grid">
+          <div class="field"><label for="fpCredito">Crédito</label><div class="input-row"><span class="prefix">R$</span><input type="text" inputmode="decimal" id="fpCredito" placeholder="0,00"></div></div>
+          <div class="field"><label for="fpEntrada">Entrada que o cliente quer pagar</label><div class="input-row"><span class="prefix">R$</span><input type="text" inputmode="decimal" id="fpEntrada" placeholder="0,00"></div></div>
+          <div class="field"><label for="fpParcela">Parcela que o cliente quer pagar (até)</label><div class="input-row"><span class="prefix">R$</span><input type="text" inputmode="decimal" id="fpParcela" placeholder="0,00"></div></div>
+        </div>
+        <div class="grid">
+          <div class="field so-regra-jairo"><label class="prec-check"><input type="checkbox" id="fpParceiro" checked> Venda com parceiro</label></div>
+          <div class="field"><label class="prec-check"><input type="checkbox" id="fpJuncao"> Aceito junção de cotas</label></div>
+          <div class="field"><label for="fpObs">Observação no card (opcional)</label><input type="text" id="fpObs" placeholder="ex: cliente PJ, preciso para esta semana"></div>
+        </div>
+        <div id="fpConta" style="margin-top:8px;"></div>
+        <div id="fpCardWrap" style="margin-top:12px;"></div>
+      </div>
+    </div>
+
     <!-- ===================== CONSÓRCIO NOVO ===================== -->
     <div class="panel-view" id="view-novo">
       <div class="grid">
@@ -309,8 +334,8 @@
     window.__fbRes(Object.assign({}, appMod, authMod, fsMod, { app, auth: authMod.getAuth(app), db: fsMod.getFirestore(app) }));
   } catch (e) { console.error(e); window.__fbRej(e); }
 </script>
-<script src="motor.js?v=34"></script>
-<script src="docs.js?v=34"></script>
-<script src="app.js?v=34"></script>
+<script src="motor.js?v=36"></script>
+<script src="docs.js?v=36"></script>
+<script src="app.js?v=36"></script>
 </body>
 </html>

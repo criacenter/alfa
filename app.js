@@ -207,7 +207,7 @@
     if (ehAdmin()) { renderNovo(); }
   }
 
-  const VERSAO = '25/11 · 12h30';
+  const VERSAO = '03/12 · 18h00';
   function aplicarPerfil() {
     if ($('versaoApp')) $('versaoApp').textContent = 'versão ' + VERSAO;
     $('badgeNome').textContent = EU.nome || EU.username;
@@ -229,6 +229,7 @@
     if (btn.dataset.tab === 'divulgacao') gerarDivulgacao();
     if (btn.dataset.tab === 'base') renderBase();
     if (btn.dataset.tab === 'adms') renderAdms();
+    if (btn.dataset.tab === 'fornprop') { fpAdms(); renderFornProp(); }
   }));
 
   /* ---------------- Modal ---------------- */
@@ -331,10 +332,14 @@
     const f = $('baseForn').value;
     const somar = M.FORNECEDORES[f].modo === 'somar';
     // Fraga: a página traz administradora e categoria de cada carta; WhatsApp (Rafael, LR): vêm da mensagem
-    $('baseTipoWrap').hidden = somar || f === 'fraga';
-    $('baseAdmWrap').hidden = true;
+    $('baseTipoWrap').hidden = (somar && f !== 'lr') || f === 'fraga';
+    $('baseAdmWrap').hidden = f !== 'lr';
+    // LR: tipo e administradora só valem quando a mensagem não trouxer (ex.: lista "venda somente na bancagem")
+    $('baseTipoWrap').querySelector('label').textContent = f === 'lr' ? 'Tipo (se a mensagem não informar)' : 'Tipo';
+    $('baseAdmWrap').querySelector('label').textContent = f === 'lr' ? 'Administradora (se a mensagem não informar)' : 'Administradora padrão';
+    if (f === 'lr' && !ajustarPassos.lrIniciado) { $('baseAdmPadrao').value = 'Mycon'; ajustarPassos.lrIniciado = true; }
     $('baseModoInfo').textContent = somar
-      ? 'As cartas ' + (M.FORNECEDORES[f].art || 'do') + ' ' + M.FORNECEDORES[f].nome + ' somam ao que já existe e saem sozinhas 7 dias depois. A administradora e o tipo vêm da própria mensagem.'
+      ? 'As cartas ' + (M.FORNECEDORES[f].art || 'do') + ' ' + M.FORNECEDORES[f].nome + ' somam ao que já existe e saem sozinhas 7 dias depois. A administradora e o tipo vêm da própria mensagem' + (f === 'lr' ? '; se ela não trouxer, valem os escolhidos acima.' : '.')
       : f === 'fraga'
         ? 'A página da Fraga já traz administradora e categoria de cada carta. A lista substitui só os tipos que vierem nela (Imóveis, Veículos ou os dois).'
         : 'A lista nova substitui só ' + M.FORNECEDORES[f].nome + ' · ' + M.TIPOS[$('baseTipo').value] + '.';
@@ -1421,6 +1426,82 @@
   }
   ['novoTipo', 'admNovo', 'novoValor', 'novoStatus', 'novoParcela', 'novoTipoParcela', 'novoPrazo', 'novoTaxaAdm', 'novoTaxaPeriodo']
     .forEach((id) => { $(id).addEventListener('input', renderNovo); $(id).addEventListener('change', renderNovo); });
+
+  /* ===================== PEDIDO AO FORNECEDOR ===================== */
+  // O cliente diz quanto quer pagar de entrada; a ferramenta tira a precificação de quem está usando
+  // (a mesma da busca) e mostra a entrada no valor do fornecedor. O card não leva dados do cliente nem margem.
+  const FP_ICONE = { leves: 'carro', motos: 'moto', pesados: 'caminhao', maquinas: 'caminhao', implementos: 'caminhao', solar: 'servicos', imoveis: 'imovel' };
+  $('fpSeg').innerHTML = Object.keys(M.SEGMENTOS).map((k) => `<option value="${k}">${esc(M.SEGMENTOS[k].nome)}</option>`).join('');
+  function fpAdms() {
+    const seg = $('fpSeg').value, atual = $('fpAdm').value;
+    const regras = regrasBusca();
+    const lista = M.ADMS.map((x) => x.nome).filter((n) => M.admAtende(regras, n, seg));
+    $('fpAdm').innerHTML = '<option value="">Qualquer administradora</option>' + lista.map((n) => `<option>${esc(n)}</option>`).join('');
+    if (lista.includes(atual)) $('fpAdm').value = atual;
+  }
+  function fpParams(seg) {
+    if (regraEU() !== 'jairo') return { agioPct: agioAtual() };
+    const p = PREC.get();
+    return Object.assign({}, p, { segmento: seg, custoSegmento: M.SEGMENTOS[seg].custo, parceiro: $('fpParceiro').checked, cheio: false });
+  }
+  function renderFornProp() {
+    const seg = $('fpSeg').value, cred = num($('fpCredito').value), entCli = num($('fpEntrada').value), parc = num($('fpParcela').value);
+    const adm = $('fpAdm').value, obs = $('fpObs').value.trim(), juncao = $('fpJuncao').checked;
+    if (!(cred > 0) || !(entCli > 0)) { $('fpConta').innerHTML = '<div class="message info">Preencha o crédito e a entrada que o cliente quer pagar.</div>'; $('fpCardWrap').innerHTML = ''; return; }
+    const pr = M.precificar(cred, 0, regraEU(), fpParams(seg));
+    const entForn = M.r2(entCli - pr.acrescimo);
+    const pctF = entForn / cred * 100;
+    let linhas = '';
+    if (pr.regra === 'jairo') {
+      linhas = `<div>Custas do segmento: − ${BRL(pr.custoSegmento)}</div><div>Transferência: − ${BRL(pr.transferencia)}</div><div>Comissão: − ${BRL(pr.comissao)}</div>`;
+    } else {
+      linhas = `<div>Ágio (${String(pr.agioPct).replace('.', ',')}% do crédito): − ${BRL(pr.acrescimo)}</div><div style="color:var(--ink-dim);">A transferência (${BRL(pr.transferenciaAParte)}) continua à parte, paga pelo cliente.</div>`;
+    }
+    if (!(entForn > 0)) {
+      $('fpConta').innerHTML = `<div class="message warn"><strong>Não fecha:</strong> a entrada de ${BRL(entCli)} não cobre a sua precificação (${BRL(pr.acrescimo)}) para uma carta de ${BRL(cred)}.</div>`;
+      $('fpCardWrap').innerHTML = ''; return;
+    }
+    $('fpConta').innerHTML = `<div class="message ${pctF >= M.TETO_PCT ? 'warn' : 'ok'}" style="line-height:1.6;">
+      <div>Entrada do cliente: <strong>${BRL(entCli)}</strong> (${pct(entCli / cred * 100)} do crédito)</div>${linhas}
+      <div style="margin-top:4px;">Entrada para o fornecedor: <strong>${BRL(entForn)}</strong> (${pct(pctF)} do crédito)</div>
+      <div style="color:var(--ink-dim);">A parcela não muda: é a da administradora. Só você vê este quadro.</div></div>`;
+    const id = 'oferta-forn';
+    const antigo = $(id); const claro = antigo && !antigo.classList.contains('dark');
+    const item = (ic, label, valor, sub) => `<div class="novo-item"><div class="novo-item-icon">${NOVO_ICONES[ic]}</div><div style="min-width:0;"><div class="label">${label}</div><div class="value">${valor}</div>${sub ? `<div class="sub">${sub}</div>` : ''}</div></div>`;
+    const logo = adm ? M.logoAdm(adm) : '';
+    const admHTML = adm ? (logo ? `<div class="novo-adm-chip"><img src="${logo}" alt="${esc(adm)}"></div>` : esc(adm)) : 'Qualquer uma';
+    const marca = marcaEU();
+    $('fpCardWrap').innerHTML = `
+      <div class="oferta-card dark" id="${id}">
+        ${cabecalhoCard(id, marca, 'Procuro carta')}
+        <div class="oferta-body">
+          <div class="novo-hero"><div class="novo-hero-icon">${NOVO_ICONES[FP_ICONE[seg]] || NOVO_ICONES.carro}</div>
+            <div><div class="label">Carta contemplada de:</div><div class="valor">${BRL(cred)}</div><div class="status">${esc(M.SEGMENTOS[seg].nome)}</div></div></div>
+          <div class="novo-grid">
+            ${item('taxa', 'Entrada (seu valor)', 'até ' + BRL(entForn))}
+            ${item('parcela', 'Parcela', parc > 0 ? 'até ' + BRL(parc) : 'a combinar')}
+            ${item('adm', 'Administradora', admHTML)}
+            ${item('prazo', 'Junção de cotas', juncao ? 'Aceito' : 'Só cota única')}
+          </div>
+          ${obs ? `<div class="oferta-fr-note" contenteditable="true" spellcheck="false" style="margin-top:12px;">${esc(obs)}</div>` : ''}
+        </div>
+        ${rodapeCard(marca)}
+      </div>
+      <div class="oferta-actions"><button class="btn primary" data-copiar-card="${id}">📋 Copiar imagem (WhatsApp)</button><button class="btn" id="fpCopiarTexto">📝 Copiar texto</button></div>`;
+    if (claro) { $(id).classList.remove('dark'); const tb = $(id).querySelector('[data-tema]'); if (tb) tb.textContent = '🌙'; }
+    const texto = ['Olá! Tenho cliente para carta contemplada:',
+      '• Segmento: ' + M.SEGMENTOS[seg].nome,
+      '• Crédito: ' + BRL(cred),
+      '• Entrada (seu valor): até ' + BRL(entForn),
+      '• Parcela: ' + (parc > 0 ? 'até ' + BRL(parc) : 'a combinar'),
+      '• Administradora: ' + (adm || 'qualquer uma'),
+      '• ' + (juncao ? 'Aceito junção de cotas' : 'Só cota única')]
+      .concat(obs ? ['Obs.: ' + obs] : []).concat(['', 'Tem algo nessa faixa?']).join('\n');
+    $('fpCopiarTexto').addEventListener('click', (e) => copiarTexto(texto, e.currentTarget));
+  }
+  $('fpSeg').addEventListener('change', () => { fpAdms(); renderFornProp(); });
+  ['fpAdm', 'fpCredito', 'fpEntrada', 'fpParcela', 'fpParceiro', 'fpJuncao', 'fpObs']
+    .forEach((id) => { $(id).addEventListener('input', renderFornProp); $(id).addEventListener('change', renderFornProp); });
 
   /* ===================== USUÁRIOS (só administrador) ===================== */
   async function carregarUsuarios() {
