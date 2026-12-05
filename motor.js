@@ -34,8 +34,8 @@
   /* ---------------- Administradoras ---------------- */
   // logo = arquivo em assets/. chaves = palavras que identificam a administradora no texto do fornecedor.
   const ADMS = [
-    { nome: 'Caixa Consórcios', chaves: ['caixa'], logo: 'assets/adm_logo_8.png' },
-    { nome: 'HS Consórcios', chaves: ['hs'], logo: 'assets/adm_logo_1.png' },
+    { nome: 'Caixa Consórcios', chaves: ['caixa', 'xs5'], logo: 'assets/adm_logo_8.png' },
+    { nome: 'HS Consórcios', chaves: ['hs', 'hse'], logo: 'assets/adm_logo_1.png' },
     { nome: 'Bradesco Consórcios', chaves: ['bradesco'], logo: 'assets/adm_logo_2.png' },
     { nome: 'CNP Consórcio', chaves: ['cnp'], logo: 'assets/adm_logo_3.png' },
     { nome: 'Consórcio Nacional Volkswagen', chaves: ['volkswagen', 'vw'], logo: 'assets/adm_logo_4.png' },
@@ -66,7 +66,7 @@
       for (const k of a.chaves) if (t.includes(' ' + k + ' ')) return a.nome;
     }
     // desconhecida: devolve o texto limpo (primeira letra maiúscula)
-    return String(txt).replace(/[*_📄🚙🏠🏡]/g, '').trim().replace(/\s+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+    return String(txt).replace(/[*_📄🚙🏠🏡]/g, '').trim().replace(/\s+/g, ' ').toLowerCase().split(' ').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
   }
   // Aceita também nomes salvos antes da administradora entrar no cadastro (ex.: "Zema" → Zema Consórcio)
   function logoAdm(nome) { const a = ADMS.find((x) => x.nome === nome) || ADMS.find((x) => x.nome === canonAdm(nome)); return a ? a.logo : ''; }
@@ -75,7 +75,9 @@
   const FORNECEDORES = {
     lume: { nome: 'LuME', modo: 'substituir' },
     uni: { nome: 'UniContemplados', modo: 'substituir' },
-    fraga: { nome: 'Fraga e Bitello', modo: 'substituir' },
+    fraga: { nome: 'Fraga e Bitello', modo: 'substituir', tipoNaLista: true },
+    conseg: { nome: 'ConSeg', modo: 'substituir', tipoNaLista: true },
+    play: { nome: 'Play Contempladas', modo: 'substituir', tipoNaLista: true },
     rafael: { nome: 'Rafael Holanda', art: 'do', modo: 'somar', semJuncao: true, validadeDias: 7 },
     lr: { nome: 'LR Contemplados', art: 'da', modo: 'somar', semJuncao: true, validadeDias: 7 }
   };
@@ -975,12 +977,75 @@
     return { cartas, ignoradas };
   }
 
+  // Tipo escrito na própria linha ("Automóvel", "Veículo", "Imóvel", "Moto", "Caminhão")
+  const tipoDaPalavra = (t) => (/im[oó]v/i.test(t) ? 'imovel' : (/autom|ve[ií]c|moto|caminh|pesad|carro/i.test(t) ? 'veiculo' : ''));
+  const etapasDe = (txt) => { const out = []; let p; RE_PARC.lastIndex = 0; const t = String(txt).replace(/×/g, 'x'); while ((p = RE_PARC.exec(t))) out.push({ n: parseInt(p[1], 10), v: parseBR(p[2]) }); return out; };
+
+  // ConSeg: uma carta por linha, campos separados por "|":
+  // "Automóvel | Caixa | Crédito R$ 142.000,00 | Entrada R$ 66.020,00 | 5x R$ 3.710,00 + 32x R$ 3.580,00 | Entrada: 83,0% parcelável em 9x"
+  function lerConSeg(texto) {
+    const cartas = [], ignoradas = [];
+    String(texto).split(/\r?\n/).forEach((bruta) => {
+      const linha = bruta.trim();
+      if (!linha) return;
+      const p = linha.split(/\s*\|\s*/);
+      const tipo = tipoDaPalavra(p[0] || '');
+      const cred = linha.match(/cr[ée]dito\s*:?\s*(R\$\s*[\d.,]+)/i);
+      const ent = linha.match(/entrada\s*:?\s*(R\$\s*[\d.,]+)/i);
+      if (!tipo || !cred || p.length < 5) { ignoradas.push(linha.slice(0, 120)); return; }
+      const iParc = p.findIndex((x, i) => i >= 2 && /^\d{1,3}\s*[xX×]\s*R\$/.test(x));
+      const c = novaCarta('conseg', tipo, {
+        adm: canonAdm(p[1]), credito: parseBR(cred[1]), entrada: ent ? parseBR(ent[1]) : 0,
+        etapas: iParc >= 0 ? etapasDe(p[iParc]) : [],
+        // "Entrada: 83% parcelável em 9x" fica como observação (não vira Oportunidade)
+        obs: p.slice(iParc >= 0 ? iParc + 1 : 5).map((x) => x.trim()).filter(Boolean)
+      });
+      if (cartaValida(c) && c.adm) cartas.push(c);
+      else ignoradas.push(linha.slice(0, 120));
+    });
+    return { cartas, ignoradas };
+  }
+
+  // Play Contempladas (página): blocos de linhas
+  // "R$ 2.695.000,00" / "Imóvel · Caixa" / "Entrada" / "R$ 1.100.890,00" / "Parcelamento" / "150× R$ 19.620,00" / "Código da carta" / "19139" / "Caixa"
+  function lerPlay(texto) {
+    const cartas = [], ignoradas = [];
+    const L = String(texto).split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+    let atual = null, esperando = '';
+    const fechar = () => {
+      if (!atual) return;
+      if (cartaValida(atual) && atual.adm && atual.tipo) cartas.push(atual);
+      else ignoradas.push('Carta de ' + formatBRL(atual.credito) + (atual.adm ? ' (' + atual.adm + ')' : '') + (atual.codigo ? ' · código ' + atual.codigo : '') + ' — dados incompletos');
+      atual = null;
+    };
+    L.forEach((l, i) => {
+      const cab = l.match(/^([A-Za-zÀ-ú]+)\s*[·•|\-–]\s*(.+)$/);
+      if (/^R\$\s*[\d.,]+$/.test(l) && L[i + 1] && /^[A-Za-zÀ-ú]+\s*[·•|\-–]\s*.+$/.test(L[i + 1]) && tipoDaPalavra(L[i + 1].split(/[·•|\-–]/)[0])) {
+        fechar(); esperando = ''; atual = novaCarta('play', '', { credito: parseBR(l) }); return;
+      }
+      if (!atual) { ignoradas.push(l.slice(0, 80)); return; }
+      if (cab && !atual.tipo && tipoDaPalavra(cab[1])) { atual.tipo = tipoDaPalavra(cab[1]); atual.adm = canonAdm(cab[2]); return; }
+      if (/^entrada$/i.test(l)) { esperando = 'entrada'; return; }
+      if (/^parcelamento$/i.test(l)) { esperando = 'parcelas'; return; }
+      if (/^c[óo]digo da carta$/i.test(l)) { esperando = 'codigo'; return; }
+      if (esperando === 'entrada' && /^R\$/.test(l)) { atual.entrada = parseBR(l); esperando = ''; return; }
+      if (esperando === 'parcelas' && /\d\s*[xX×]/.test(l)) { atual.etapas = atual.etapas.concat(etapasDe(l)); return; }
+      if (esperando === 'parcelas' && !/\d\s*[xX×]/.test(l)) esperando = '';
+      if (esperando === 'codigo' && /^[\w.\-/]+$/.test(l)) { atual.codigo = l; esperando = 'fim'; return; }
+      if (esperando === 'fim') { esperando = ''; return; } // nome da administradora repetido no fim do bloco
+    });
+    fechar();
+    return { cartas, ignoradas };
+  }
+
   function lerLista(fornecedor, texto, tipo, opcoes) {
     if (fornecedor === 'lume') return lerLume(texto, tipo);
     if (fornecedor === 'uni') return lerUni(texto, tipo);
     if (fornecedor === 'fraga') return lerFraga(texto, tipo, opcoes && opcoes.admPadrao);
     if (fornecedor === 'rafael') return lerRafael(texto);
     if (fornecedor === 'lr') return lerLR(texto, tipo, opcoes && opcoes.admPadrao);
+    if (fornecedor === 'conseg') return lerConSeg(texto);
+    if (fornecedor === 'play') return lerPlay(texto);
     return { cartas: [], ignoradas: ['Fornecedor desconhecido'] };
   }
 

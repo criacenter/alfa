@@ -207,7 +207,7 @@
     if (ehAdmin()) { renderNovo(); }
   }
 
-  const VERSAO = '04/12 · 12h30';
+  const VERSAO = '05/12 · 03h00';
   function aplicarPerfil() {
     if ($('versaoApp')) $('versaoApp').textContent = 'versão ' + VERSAO;
     $('badgeNome').textContent = EU.nome || EU.username;
@@ -332,7 +332,8 @@
     const f = $('baseForn').value;
     const somar = M.FORNECEDORES[f].modo === 'somar';
     // Fraga: a página traz administradora e categoria de cada carta; WhatsApp (Rafael, LR): vêm da mensagem
-    $('baseTipoWrap').hidden = (somar && f !== 'lr') || f === 'fraga';
+    const tipoNaLista = !!M.FORNECEDORES[f].tipoNaLista; // Fraga, ConSeg, Play: o tipo vem em cada carta
+    $('baseTipoWrap').hidden = (somar && f !== 'lr') || tipoNaLista;
     $('baseAdmWrap').hidden = f !== 'lr';
     // LR: tipo e administradora só valem quando a mensagem não trouxer (ex.: lista "venda somente na bancagem")
     $('baseTipoWrap').querySelector('label').textContent = f === 'lr' ? 'Tipo (se a mensagem não informar)' : 'Tipo';
@@ -340,8 +341,8 @@
     if (f === 'lr' && !ajustarPassos.lrIniciado) { $('baseAdmPadrao').value = 'Mycon'; ajustarPassos.lrIniciado = true; }
     $('baseModoInfo').textContent = somar
       ? 'As cartas ' + (M.FORNECEDORES[f].art || 'do') + ' ' + M.FORNECEDORES[f].nome + ' somam ao que já existe e saem sozinhas 7 dias depois. A administradora e o tipo vêm da própria mensagem' + (f === 'lr' ? '; se ela não trouxer, valem os escolhidos acima.' : '.')
-      : f === 'fraga'
-        ? 'A página da Fraga já traz administradora e categoria de cada carta. A lista substitui só os tipos que vierem nela (Imóveis, Veículos ou os dois).'
+      : tipoNaLista
+        ? 'A lista ' + (f === 'fraga' ? 'da Fraga' : 'do ' + M.FORNECEDORES[f].nome) + ' já traz administradora e tipo de cada carta. Ela substitui só os tipos que vierem nela (Imóveis, Veículos ou os dois).'
         : 'A lista nova substitui só ' + M.FORNECEDORES[f].nome + ' · ' + M.TIPOS[$('baseTipo').value] + '.';
     $('basePrevia').innerHTML = '';
   }
@@ -369,7 +370,7 @@
     const p = PREVIA; const box = $('basePrevia');
     const nOp = p.cartas.filter(M.ehOportunidade).length;
     const ehRafael = M.FORNECEDORES[p.forn].modo === 'somar'; // fornecedor por WhatsApp (Rafael, LR)
-    const mostraTipo = ehRafael || p.forn === 'fraga'; // Fraga (página nova) informa a categoria de cada carta
+    const mostraTipo = ehRafael || !!M.FORNECEDORES[p.forn].tipoNaLista; // Fraga, ConSeg e Play informam o tipo de cada carta
     const tiposLista = [...new Set(p.cartas.map((c) => c.tipo || p.tipo))];
     let h = `<div class="message ${p.cartas.length ? 'ok' : 'warn'}" style="margin-bottom:12px;"><strong>${p.cartas.length} cartas lidas</strong>${nOp ? ' · ' + nOp + ' Oportunidade' : ''}. Confira e ajuste o que precisar antes de salvar.</div>`;
     if (p.ignoradas.length) h += `<div class="message warn" style="margin-bottom:12px;"><strong>${p.ignoradas.length} trecho(s) não reconhecido(s)</strong> — confira se falta alguma carta (dá para adicionar à mão depois):<div class="texto-copia">${p.ignoradas.map(esc).join('\n')}</div></div>`;
