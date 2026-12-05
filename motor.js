@@ -387,6 +387,7 @@
     let corte = Infinity;
     return {
       quer: (s) => s < corte || itens.length < k,
+      corte: () => (itens.length >= k ? corte : Infinity),
       add(item) {
         itens.push(item);
         if (itens.length >= k * 2) { itens.sort((a, b) => a.s - b.s); itens.length = k; corte = itens[k - 1].s; }
@@ -395,12 +396,13 @@
     };
   }
 
-  // Percorre as combinações de um grupo (mesmo fornecedor + administradora), em ordem de crédito,
-  // podando o que não chega no crédito mínimo, passa do máximo ou estoura os limites.
-  function enumerarGrupo(cartas, maxCartas, lim, visitar, contador) {
+  // Percorre as combinações de EXATAMENTE k cartas de um grupo (mesmo fornecedor + administradora), em ordem de crédito,
+  // podando o que não chega no crédito mínimo, passa do máximo, estoura os limites ou (quando a nota só piora
+  // ao somar cartas) já não tem como entrar entre as melhores.
+  function enumerarGrupo(cartas, k, lim, visitar, contador, semChance) {
     const ord = [...cartas].sort((a, b) => a.credito - b.credito);
     const n = ord.length;
-    const maxK = Math.min(maxCartas, n);
+    if (k > n) return;
     const sel = [];
     const m = ord.map((c) => ({
       cr: c.credito, en: c.entrada, sd: saldoDevedor(c), ep: somaNV(c.entradaParcelas),
@@ -410,19 +412,21 @@
     }));
     // maiores[r] = soma dos r maiores créditos do grupo (para saber se ainda dá para chegar no mínimo)
     const maiores = [0];
-    for (let r = 1; r <= maxK; r++) maiores[r] = maiores[r - 1] + m[n - r].cr;
+    for (let r = 1; r <= k; r++) maiores[r] = maiores[r - 1] + m[n - r].cr;
     function dfs(start, cr, en, sd, ep, p1, pmax) {
       if (contador.n++ > contador.cap) { contador.capped = true; return; }
-      if (sel.length && cr >= lim.lo) visitar(sel, ord, cr, en, sd, ep, p1, pmax);
-      const resta = maxK - sel.length;
-      if (resta <= 0) return;
-      if (cr + maiores[Math.min(resta, n - start)] < lim.lo) return; // nem com as maiores chega no mínimo
-      for (let i = start; i < n; i++) {
+      if (sel.length === k) { if (cr >= lim.lo) visitar(sel, ord, cr, en, sd, ep, p1, pmax); return; }
+      const resta = k - sel.length;
+      if (n - start < resta) return;
+      if (cr + maiores[resta] < lim.lo) return; // nem com as maiores chega no mínimo
+      for (let i = start; i <= n - resta; i++) {
+        contador.n++; // conta também as cartas descartadas, para o limite medir o trabalho de verdade
         const x = m[i];
         const ncr = cr + x.cr;
         if (ncr > lim.hi) break;                                     // ordenado: as próximas só aumentam
         if (lim.entradaMax && en + x.en + ep + x.ep > lim.entradaMax) continue;  // entrada do fornecedor já passa do teto
         if (lim.parcelaMax && p1 + x.p1 > lim.parcelaMax + 0.005) continue; // 1º mês já passa do teto
+        if (semChance && semChance(ncr, en + x.en, ep + x.ep, pmax + x.pmax)) continue;
         sel.push(i);
         dfs(i + 1, ncr, en + x.en, sd + x.sd, ep + x.ep, p1 + x.p1, pmax + x.pmax);
         sel.pop();
@@ -466,9 +470,21 @@
     }
     const lim = { lo, hi, entradaMax: q.entradaMax || 0, parcelaMax: q.parcelaMax || 0 };
     const segParams = q.params || precoPadrao(q.segmento);
-    const contador = { n: 0, cap: 12000000, capped: false };
-    const percorrer = (visitar) => {
-      Object.keys(grupos).forEach((k) => enumerarGrupo(grupos[k], k.startsWith('solo|') ? 1 : q.maxCartas, lim, visitar, contador));
+    // Limite de combinações avaliadas. "semLimite" (botão "Verificar todas") roda sem teto, num processo à parte.
+    const contador = { n: 0, cap: q.semLimite ? Infinity : 40000000, capped: false };
+    // Vai por tamanho: primeiro todas as cartas sozinhas, depois todas as duplas, trios... em todos os grupos.
+    // Se o limite estourar, as junções menores já foram vistas por inteiro (completoAte).
+    let completoAte = q.maxCartas;
+    const percorrer = (visitar, semChance) => {
+      const chaves = Object.keys(grupos);
+      for (let k = 1; k <= q.maxCartas; k++) {
+        for (const g of chaves) {
+          if (k > 1 && g.startsWith('solo|')) continue;
+          enumerarGrupo(grupos[g], k, lim, visitar, contador, semChance);
+          if (contador.capped) break;
+        }
+        if (contador.capped) { completoAte = Math.min(completoAte, k - 1); return; }
+      }
     };
     // nota rápida de cada combinação (exata para entrada, crédito e custo; aproximada para parcela)
     // ef = entrada total (à vista com ágio + parcelas da entrada das cartas Oportunidade)
@@ -476,16 +492,30 @@
       const pr = precificar(cr, en, q.regra, segParams);
       return { ef: pr.entradaFinal + ep, custo: (pr.entradaFinal + sd + ep + pr.transferenciaAParte) / cr };
     };
+    // Piso barato da entrada final: entradaFinal(cr, en) = en + acrescimo(cr), e o acréscimo cresce com o crédito
+    // a taxas que só caem (custas fixas + percentuais por faixa). Então, de 0 até o crédito máximo, ele fica acima
+    // da reta entre esses dois pontos. Se o preço não tiver esse formato, o piso cai para só a parte fixa.
+    const acr = (cr) => precificar(cr, 0, q.regra, segParams).entradaFinal;
+    const A0 = Math.max(0, acr(0));
+    let inclin = 0;
+    if (isFinite(lim.hi) && lim.hi > 0) {
+      const H = lim.hi, AH = acr(H);
+      inclin = (AH - A0) / H;
+      for (let t = 1; t < 8; t++) { const x = H * t / 8; if (acr(x) < A0 + inclin * x - 0.01) { inclin = 0; break; } }
+      if (!(inclin > 0)) inclin = 0;
+    }
+    const pisoEf = (cr, en, ep) => en + ep + A0 + inclin * cr;
     let E0 = 1, P0 = 1;
     if (q.objetivo === 'meio') {
       // 1ª passada: menor entrada e menor parcela possíveis, para equilibrar as duas
       E0 = Infinity; P0 = Infinity;
       percorrer((sel, ord, cr, en, sd, ep, p1, pmax) => {
+        if (pmax >= P0 && pisoEf(cr, en, ep) >= E0) return; // não melhora nenhum dos dois
         const { ef } = metricas(cr, en, sd, ep);
         if (lim.entradaMax && ef > lim.entradaMax) return;
         if (ef < E0) E0 = ef; if (pmax < P0) P0 = pmax;
-      });
-      contador.n = 0;
+      }, (cr, en, ep, pmax) => pisoEf(cr, en, ep) >= E0 && pmax >= P0);
+      contador.n = 0; contador.capped = false; completoAte = q.maxCartas; // a 2ª passada é a que vale
     }
     const nota = {
       proximo: (cr, ef, p1) => Math.abs(cr - alvo) / (alvo || 1) + (q.entradaAlvo ? Math.abs(ef - q.entradaAlvo) / q.entradaAlvo : 0) + (q.parcelaAlvo ? Math.abs(p1 - q.parcelaAlvo) / q.parcelaAlvo : 0),
@@ -497,12 +527,18 @@
     }[q.objetivo] || null;
     const POOL_EXATO = Math.max(150, q.qtd * 30);
     const top = TopK(POOL_EXATO);
+    // Objetivos em que somar carta só piora a nota (entrada, parcela, equilíbrio): se a parte já escolhida
+    // tem nota pior que a última das melhores guardadas, nenhuma junção que a contenha pode entrar.
+    const semChance = { entrada: true, parcela: true, meio: true }[q.objetivo] ? (cr, en, ep, pmax) => {
+      const c = top.corte(); if (c === Infinity) return false;
+      return nota(cr, pisoEf(cr, en, ep), 0, pmax, 0) > c;
+    } : null;
     percorrer((sel, ord, cr, en, sd, ep, p1, pmax) => {
       const { ef, custo } = metricas(cr, en, sd, ep);
       if (lim.entradaMax && ef > lim.entradaMax + 0.005) return;
       const s = nota(cr, ef, p1, pmax, custo) + sel.length * 1e-9; // desempate: menos cartas
       if (top.quer(s)) top.add({ s, cotas: sel.map((i) => ord[i]) });
-    });
+    }, semChance);
     let exatos = top.lista().map((p) => avaliar(p.cotas, { regra: q.regra, params: segParams, segmento: q.segmento }));
     if (lim.parcelaMax) exatos = exatos.filter((a) => a.desembolsoMax <= lim.parcelaMax + 0.005);
     if (lim.entradaMax) exatos = exatos.filter((a) => a.entradaTotal <= lim.entradaMax + 0.005);
@@ -521,7 +557,7 @@
     const fe = chaveExata[q.objetivo] || chaveExata.proximo;
     exatos.forEach((a) => { a._s = fe(a); });
     exatos.sort((a, b) => (a._s - b._s) || (a.cotas.length - b.cotas.length) || (a.entradaTotal - b.entradaTotal));
-    return { opcoes: escolherDiversas(exatos, q.qtd), capped: contador.capped, elegiveis: elegiveis.length };
+    return { opcoes: escolherDiversas(exatos, q.qtd), capped: contador.capped, completoAte, avaliadas: contador.n, elegiveis: elegiveis.length };
   }
 
   function buscar(base, consulta) {
@@ -530,7 +566,7 @@
     if (q.objetivo === 'maior' && !q.entradaMax && !q.parcelaMax) return { erro: 'Para "maior crédito", informe uma entrada máxima ou uma parcela máxima.' };
     if (q.objetivo !== 'maior' && !(q.credito > 0)) return { erro: 'Informe o crédito que o cliente quer.' };
     const r = rodarBusca(base, q);
-    const res = { opcoes: r.opcoes, capped: r.capped, elegiveis: r.elegiveis, relaxadas: [] };
+    const res = { opcoes: r.opcoes, capped: r.capped, completoAte: r.completoAte, avaliadas: r.avaliadas, elegiveis: r.elegiveis, relaxadas: [] };
     if (!r.opcoes.length && r.elegiveis && q.objetivo !== 'maior') {
       // Não deu para atender tudo: mostra as mais próximas cedendo um critério de cada vez
       const tentativas = [];

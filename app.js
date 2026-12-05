@@ -207,7 +207,7 @@
     if (ehAdmin()) { renderNovo(); }
   }
 
-  const VERSAO = '05/12 · 03h00';
+  const VERSAO = '05/12 · 05h00';
   function aplicarPerfil() {
     if ($('versaoApp')) $('versaoApp').textContent = 'versão ' + VERSAO;
     $('badgeNome').textContent = EU.nome || EU.username;
@@ -375,6 +375,10 @@
     let h = `<div class="message ${p.cartas.length ? 'ok' : 'warn'}" style="margin-bottom:12px;"><strong>${p.cartas.length} cartas lidas</strong>${nOp ? ' · ' + nOp + ' Oportunidade' : ''}. Confira e ajuste o que precisar antes de salvar.</div>`;
     if (p.ignoradas.length) h += `<div class="message warn" style="margin-bottom:12px;"><strong>${p.ignoradas.length} trecho(s) não reconhecido(s)</strong> — confira se falta alguma carta (dá para adicionar à mão depois):<div class="texto-copia">${p.ignoradas.map(esc).join('\n')}</div></div>`;
     if (p.cartas.length) {
+      const destino = ehRafael ? 'Adicionar ao estoque ' + (M.FORNECEDORES[p.forn].art || 'do') + ' ' + M.FORNECEDORES[p.forn].nome : `Salvar e substituir ${M.FORNECEDORES[p.forn].nome} · ${tiposLista.map((t) => M.TIPOS[t]).join(' e ')}`;
+      const hoje = tiposLista.map((t) => ((LOTES[chaveLote(p.forn, t)] || {}).cartas || []).length + ' em ' + M.TIPOS[t]).join(' e ');
+      h += `<div class="btn-row previa-salvar" style="margin:0 0 12px; position:sticky; top:0; z-index:5; background:var(--bg); padding:10px 12px; border-bottom:1px solid var(--line);"><span class="section-sub" style="margin:0;">${ehRafael ? 'Cartas repetidas só renovam a data.' : 'Hoje existem ' + hoje + '; elas serão trocadas por estas. Os outros tipos não mudam.'}</span>
+        <button class="btn primary" id="btnSalvarPrevia">${destino}</button></div><div class="form-msg" id="previaMsg"></div>`;
       h += `<div class="table-wrap"><table class="data-table"><thead><tr>${mostraTipo ? '<th>Tipo</th>' : ''}<th>Administradora</th><th>Crédito</th><th>Entrada</th><th>Entrada parcelada</th><th>Parcelas</th><th>Prazo</th><th>Observações</th><th></th></tr></thead><tbody>`;
       p.cartas.forEach((c, i) => {
         h += `<tr data-i="${i}">
@@ -389,10 +393,7 @@
           <td><button class="rm-btn pv-rm" title="Tirar da lista">×</button></td></tr>`;
       });
       h += '</tbody></table></div>';
-      const destino = ehRafael ? 'Adicionar ao estoque ' + (M.FORNECEDORES[p.forn].art || 'do') + ' ' + M.FORNECEDORES[p.forn].nome : `Salvar e substituir ${M.FORNECEDORES[p.forn].nome} · ${tiposLista.map((t) => M.TIPOS[t]).join(' e ')}`;
-      const hoje = tiposLista.map((t) => ((LOTES[chaveLote(p.forn, t)] || {}).cartas || []).length + ' em ' + M.TIPOS[t]).join(' e ');
-      h += `<div class="btn-row" style="margin-top:14px;"><span class="section-sub" style="margin:0;">${ehRafael ? 'Cartas repetidas só renovam a data.' : 'Hoje existem ' + hoje + '; elas serão trocadas por estas. Os outros tipos não mudam.'}</span>
-        <button class="btn primary" id="btnSalvarPrevia">${destino}</button></div><div class="form-msg" id="previaMsg"></div>`;
+
     }
     box.innerHTML = h;
     box.querySelectorAll('.pv-rm').forEach((b) => b.addEventListener('click', () => { lerPreviaDaTela(); PREVIA.cartas.splice(+b.closest('tr').dataset.i, 1); renderPrevia(); }));
@@ -783,13 +784,42 @@
     };
     const out = $('buscaResultados');
     if (!BASE.length) { out.innerHTML = '<div class="message warn">A base de cartas está vazia.</div>'; return; }
-    out.innerHTML = '<div class="message info">Buscando...</div>';
-    setTimeout(() => {
-      const r = M.buscar(BASE, consulta);
-      if (r.erro) { out.innerHTML = `<div class="message warn">${esc(r.erro)}</div>`; return; }
-      renderResultados(r, consulta);
-    }, 20);
+    rodarBusca(consulta, false);
   });
+
+  // A busca roda num processo à parte (Web Worker): a tela não trava e dá para parar a verificação completa.
+  let WORKER = null, ULTIMA_CONSULTA = null;
+  const URL_MOTOR = new URL('motor.js?v=' + (document.querySelector('script[src^="motor.js"]').src.split('v=')[1] || '1'), location.href).href;
+  function novoWorker() {
+    try {
+      const src = `importScripts(${JSON.stringify(URL_MOTOR)}); onmessage = (e) => { try { postMessage({ ok: true, r: self.Motor.buscar(e.data.base, e.data.q) }); } catch (err) { postMessage({ ok: false, erro: String(err && err.message || err) }); } };`;
+      return new Worker(URL.createObjectURL(new Blob([src], { type: 'application/javascript' })));
+    } catch (e) { return null; }
+  }
+  function pararBusca() { if (WORKER) { WORKER.terminate(); WORKER = null; } }
+  function rodarBusca(consulta, todas) {
+    const out = $('buscaResultados');
+    pararBusca();
+    ULTIMA_CONSULTA = consulta;
+    const q = Object.assign({}, consulta, { semLimite: !!todas });
+    const t0 = Date.now();
+    const fim = (r) => {
+      pararBusca(); clearInterval(rel);
+      if (r.erro) { out.innerHTML = `<div class="message warn">${esc(r.erro)}</div>`; return; }
+      r.todas = !!todas; r.segundos = Math.round((Date.now() - t0) / 1000);
+      renderResultados(r, consulta);
+    };
+    out.innerHTML = todas
+      ? `<div class="message info">Verificando <strong>todas</strong> as combinações... <span id="buscaTempo">0 s</span>. Com muitas cartas, pode levar alguns minutos. <button class="btn" id="btnPararBusca" style="margin-left:8px;">Parar</button></div>`
+      : '<div class="message info">Buscando...</div>';
+    const rel = setInterval(() => { const e = $('buscaTempo'); if (e) e.textContent = Math.round((Date.now() - t0) / 1000) + ' s'; }, 1000);
+    if ($('btnPararBusca')) $('btnPararBusca').addEventListener('click', () => { pararBusca(); clearInterval(rel); out.innerHTML = '<div class="message warn">Verificação completa interrompida. Clique em Buscar para ver de novo o resultado normal.</div>'; });
+    WORKER = novoWorker();
+    if (!WORKER) { setTimeout(() => fim(M.buscar(BASE, q)), 20); return; }
+    WORKER.onmessage = (e) => fim(e.data.ok ? e.data.r : { erro: 'Erro na busca: ' + e.data.erro });
+    WORKER.onerror = () => { pararBusca(); setTimeout(() => fim(M.buscar(BASE, q)), 20); }; // sem worker: roda aqui mesmo
+    WORKER.postMessage({ base: BASE, q });
+  }
 
   function renderResultados(r, q) {
     const out = $('buscaResultados');
@@ -799,9 +829,15 @@
     else if (!r.opcoes.length) {
       h += `<div class="message warn" style="margin-bottom:16px;"><strong>Nenhuma junção atende a todos os critérios.</strong>${r.relaxadas.length ? ' Abaixo, as opções mais próximas, cada uma cedendo em um critério.' : ' Tente aumentar a diferença aceita no crédito ou rever os limites.'}</div>`;
     }
-    if (r.capped) h += '<div class="message warn" style="margin-bottom:16px;">A base desse segmento é muito grande: a busca avaliou uma parte ampla das combinações, mas não todas.</div>';
+    if (r.capped) {
+      const ate = r.completoAte || 0;
+      h += `<div class="message warn" style="margin-bottom:16px;">A base desse segmento é grande. ${ate ? `Todas as opções com <strong>${ate === 1 ? '1 carta' : 'até ' + ate + ' cartas'}</strong> foram verificadas; ` : ''}as junções com mais cartas foram verificadas só em parte. <button class="btn" id="btnBuscarTodas" style="margin-left:6px;">Verificar todas</button></div>`;
+    } else if (r.todas) {
+      h += `<div class="message ok" style="margin-bottom:16px;">Todas as combinações foram verificadas (${((r.avaliadas || 0) / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: 0 })} milhões de verificações, ${r.segundos} s). Estas são as melhores da base.</div>`;
+    }
     h += '<div id="listaOpcoes"></div>';
     out.innerHTML = h;
+    if ($('btnBuscarTodas')) $('btnBuscarTodas').addEventListener('click', () => rodarBusca(ULTIMA_CONSULTA || q, true));
     const lista = $('listaOpcoes');
     r.opcoes.forEach((a, i) => lista.insertAdjacentHTML('beforeend', opcaoHTML(a, i, q, '')));
     r.relaxadas.forEach((x, j) => lista.insertAdjacentHTML('beforeend', opcaoHTML(x.opcao, r.opcoes.length + j, q, x.rotulo)));
