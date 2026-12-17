@@ -1144,7 +1144,12 @@
         while ((p = RE_PARC.exec(m[1]))) atual.etapas.push({ n: parseInt(p[1], 10), v: parseBR(p[2]) });
         return;
       }
+      // Parcelas em lista, uma por linha, depois de "Parcelas:" ("* 156x de R$ 6.873,45")
+      m = limpa.match(/^(\d{1,3})\s*[xX]\s*(?:de\s*)?R\$\s*([\d.,]+)/);
+      if (m && atual) { atual.etapas.push({ n: parseInt(m[1], 10), v: parseBR(m[2]) }); return; }
       if (/R\$/.test(limpa)) { if (atual) atual.obs.push(limpa); return; }
+      // "Prazo máximo: 183 meses" vai para a observação
+      if (atual && /^prazo/i.test(limpa)) { atual.obs.push(limpa); return; }
       // Tipo e administradora na mesma linha, separados por traço ("🚘 AUTOMÓVEIS – MYCON")
       if (/\s[–\-|]\s/.test(limpa)) {
         const partes = limpa.split(/\s[–\-|]\s/).map((x) => x.trim()).filter(Boolean);
